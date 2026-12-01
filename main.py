@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 
 from followup_engine import get_best_followup
 from followup_questions import FOLLOWUP_QUESTIONS
+from database import save_chat_turn, save_prediction
 
 from red_flags import (
     check_red_flags,
@@ -38,9 +39,7 @@ from personalized_guidance import (
     get_personalized_guidance
 )
 
-from what_if import (
-    run_what_if_prediction
-)
+
 
 # ============================================================
 # DATABASE INITIALIZATION
@@ -439,7 +438,14 @@ async def chat_endpoint(
             "symptoms":
                 []
         }
-
+    latest_user_text = next(
+    (
+        msg.content
+        for msg in reversed(req.history)
+        if msg.role == "user"
+    ),
+    ""
+    )
     preview = (
 
         req.history[0].content[:25]
@@ -1484,92 +1490,98 @@ async def chat_endpoint(
     })
 
     
-# ========================================================
-# FINAL GPT RESPONSE
-# ========================================================
+
+    # ========================================================
+    # FINAL GPT RESPONSE
+    # ========================================================
 
     chat_completion = (
-    groq_client
-    .chat
-    .completions
-    .create(
-        messages=groq_messages,
-        model="openai/gpt-oss-20b"
+        groq_client
+        .chat
+        .completions
+        .create(
+            messages=groq_messages,
+            model="openai/gpt-oss-20b"
+        )
     )
-)
 
     reply_content = (
-    chat_completion
-    .choices[0]
-    .message
-    .content
-    .strip()
-     )
+        chat_completion
+        .choices[0]
+        .message
+        .content
+        .strip()
+    )
+
+    # ========================================================
+    # SAVE CHAT TO SUPABASE
+    # ========================================================
+
+    try:
+        save_chat_turn(
+            session_id=current_session_id,
+            user_message=latest_user_text,
+            bot_response=reply_content,
+            language=language,
+        )
+        print("✅ Chat saved to Supabase")
+
+    except Exception as e:
+        print("❌ Supabase Chat Error:", e)
+
+    # ========================================================
+    # SAVE PREDICTION TO SUPABASE
+    # ========================================================
+
+    if has_symptoms and predicted_disease:
+        try:
+            save_prediction(
+                session_id=current_session_id,
+                predicted_disease=predicted_disease,
+                confidence=float(np.max(predictions[0])),
+                model_version="v1.0"
+            )
+            print("✅ Prediction saved to Supabase")
+
+        except Exception as e:
+            print("❌ Supabase Prediction Error:", e)
 
     # ========================================================
     # SAVE SESSION HISTORY
     # ========================================================
 
     updated_history = [
-
         msg.model_dump()
-
         for msg in req.history
     ]
 
     updated_history.append({
-
-        "role":
-            "assistant",
-
-        "content":
-            reply_content,
-
+        "role": "assistant",
+        "content": reply_content,
         "prediction": (
-
             predicted_disease
-
             if has_symptoms
-
             else None
         ),
-
         "confidence": (
-
             confidence_str
-
             if has_symptoms
-
             else None
         ),
-
         "symptoms": (
-
             extracted_symptoms
-
             if has_symptoms
-
             else []
         ),
-
-        "followup_question":
-            followup_question,
-
+        "followup_question": followup_question,
         "explanation": (
-
             top_contributions
-
             if has_symptoms
-
             else None
         ),
-
         "guidance": (
-
             guidance
-
             if has_symptoms
-
             else None
         )
     })
@@ -1578,42 +1590,28 @@ async def chat_endpoint(
     # SAVE DATABASE
     # ========================================================
 
-    conn = sqlite3.connect(
-        "chat_history.db"
-    )
-
+    conn = sqlite3.connect("chat_history.db")
     cursor = conn.cursor()
 
     cursor.execute(
-
         """
         INSERT INTO chat_sessions
         (session_id, user_id, preview, history)
         VALUES (?, ?, ?, ?)
-
         ON CONFLICT(session_id)
         DO UPDATE SET
             history=excluded.history,
             preview=excluded.preview
         """,
-
         (
-
             current_session_id,
-
             req.user_id,
-
             preview,
-
-            json.dumps(
-                updated_history,
-                ensure_ascii=False
-            )
+            json.dumps(updated_history, ensure_ascii=False)
         )
     )
 
     conn.commit()
-
     conn.close()
 
     # ========================================================
@@ -1621,97 +1619,33 @@ async def chat_endpoint(
     # ========================================================
 
     return {
-
-        "session_id":
-            current_session_id,
-
+        "session_id": current_session_id,
         "prediction": (
-
             predicted_disease
-
             if has_symptoms
-
             else None
         ),
-
         "confidence": (
-
             confidence_str
-
             if has_symptoms
-
             else None
         ),
-
-        "reply":
-            reply_content,
-
-        "followup_question":
-            followup_question,
-
+        "reply": reply_content,
+        "followup_question": followup_question,
         "explanation": (
-
             top_contributions
-
             if has_symptoms
-
             else None
         ),
-
         "guidance": (
-
             guidance
-
             if has_symptoms
-
             else None
         ),
-
         "symptoms": (
-
             extracted_symptoms
-
             if has_symptoms
-
             else []
         )
     }
-
-# ============================================================
-# PHASE 8 - WHAT-IF SYMPTOM SIMULATION
-# ============================================================
-
-class WhatIfRequest(BaseModel):
-
-    current_symptoms: List[str]
-
-    added_symptoms: Optional[List[str]] = None
-
-    removed_symptoms: Optional[List[str]] = None
-
-@app.post(
-    "/api/what-if"
-)
-async def what_if_endpoint(
-    req: WhatIfRequest
-):
-
-    result = run_what_if_prediction(
-
-        model,
-
-        feature_names,
-
-        label_encoder,
-
-        req.current_symptoms,
-
-        req.added_symptoms,
-
-        req.removed_symptoms,
-
-        calibrate_probabilities
-    )
-
-    return result
 
