@@ -28,11 +28,18 @@ def test_database_connection():
     )
     return result.data
 
-def save_chat_turn(session_id, user_message, bot_response, language):
+def save_chat_turn(
+    session_id,
+    user_id,
+    user_message,
+    bot_response,
+    language
+):
     return (
         supabase.table("chat_history")
         .insert({
             "session_id": session_id,
+            "user_id": user_id,
             "user_message": user_message,
             "bot_response": bot_response,
             "language": language,

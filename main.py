@@ -20,7 +20,10 @@ from dotenv import load_dotenv
 
 from followup_engine import get_best_followup
 from followup_questions import FOLLOWUP_QUESTIONS
+from database import supabase
+from fastapi import HTTPException
 from database import save_chat_turn, save_prediction
+from fastapi import Response
 
 from red_flags import (
     check_red_flags,
@@ -217,87 +220,109 @@ class ChatRequest(BaseModel):
     history: List[Message]
 
 # ============================================================
-# GET ALL SESSIONS
+# GET ALL SESSIONS FROM SUPABASE
 # ============================================================
 
-@app.get(
-    "/api/sessions/{user_id}"
-)
+@app.get("/api/sessions/{user_id}")
 async def get_sessions(
-    user_id: str
+    user_id: str,
+    response: Response
 ):
-
-    conn = sqlite3.connect(
-        "chat_history.db"
+    # Prevent cached or stale session-list responses
+    response.headers["Cache-Control"] = (
+        "no-store, no-cache, must-revalidate"
     )
+    response.headers["Pragma"] = "no-cache"
 
-    cursor = conn.cursor()
+    try:
+        result = (
+            supabase.table("chat_history")
+            .select(
+                "session_id, user_id, user_message, created_at"
+            )
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
 
-    cursor.execute(
-        """
-        SELECT session_id, preview
-        FROM chat_sessions
-        WHERE user_id = ?
-        ORDER BY ROWID DESC
-        """,
-        (user_id,)
-    )
+        rows = result.data or []
+        sessions = {}
 
-    rows = cursor.fetchall()
+        for row in rows:
+            session_id = row.get("session_id")
 
-    conn.close()
+            if not session_id:
+                continue
 
-    return {
-        "sessions": [
-            {
-                "session_id": row[0],
-                "preview": row[1]
-            }
-            for row in rows
-        ]
-    }
-
-# ============================================================
-# GET SINGLE SESSION
-# ============================================================
-
-@app.get(
-    "/api/session/{session_id}"
-)
-async def get_session(
-    session_id: str
-):
-
-    conn = sqlite3.connect(
-        "chat_history.db"
-    )
-
-    cursor = conn.cursor()
-
-    cursor.execute(
-        """
-        SELECT history
-        FROM chat_sessions
-        WHERE session_id = ?
-        """,
-        (session_id,)
-    )
-
-    row = cursor.fetchone()
-
-    conn.close()
-
-    if row:
+            # The newest message becomes the session preview
+            if session_id not in sessions:
+                sessions[session_id] = {
+                    "session_id": session_id,
+                    "preview": (
+                        row.get("user_message")
+                        or "Chat session"
+                    )
+                }
 
         return {
-            "history":
-                json.loads(row[0])
+            "sessions": list(sessions.values())
         }
 
-    return {
-        "history": []
-    }
+    except Exception as e:
+        print("❌ Supabase Session Error:", str(e))
+        return {
+            "sessions": [],
+            "error": "Failed to load chat sessions"
+        }
+# ============================================================
+# GET SINGLE SESSION FROM SUPABASE
+# ============================================================
 
+@app.get("/api/session/{session_id}")
+async def get_session(
+    session_id: str,
+    user_id: str
+):
+    try:
+        result = (
+            supabase.table("chat_history")
+            .select(
+                "id, session_id, user_id, "
+                "user_message, bot_response"
+            )
+            .eq("session_id", session_id)
+            .eq("user_id", user_id)
+            .order("id", desc=False)
+            .execute()
+        )
+
+        rows = result.data or []
+        history = []
+
+        for row in rows:
+            # Restore the user's message
+            if row.get("user_message"):
+                history.append({
+                    "role": "user",
+                    "content": row["user_message"]
+                })
+
+            # Restore the chatbot's response
+            if row.get("bot_response"):
+                history.append({
+                    "role": "assistant",
+                    "content": row["bot_response"]
+                })
+
+        return {"history": history}
+
+    except Exception as e:
+        print("❌ Supabase History Error:", str(e))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to load chat history"
+        )
 # ============================================================
 # DELETE SINGLE SESSION
 # ============================================================
@@ -1520,6 +1545,7 @@ async def chat_endpoint(
     try:
         save_chat_turn(
             session_id=current_session_id,
+            user_id=req.user_id,
             user_message=latest_user_text,
             bot_response=reply_content,
             language=language,

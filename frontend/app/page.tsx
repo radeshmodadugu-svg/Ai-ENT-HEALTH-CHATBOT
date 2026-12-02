@@ -125,7 +125,17 @@ const [conditionsOpen, setConditionsOpen] = useState(false);
 
   const messagesEndRef =
     useRef<HTMLDivElement>(null);
+// ============================================================
+// CLEAR CHAT DATA WHEN USER SIGNS OUT
+// ============================================================
 
+useEffect(() => {
+  if (user === null) {
+    setMessages([]);
+    setCurrentSessionId(null);
+    setSessionsList([]);
+  }
+}, [user]);
 
   // ============================================================
   // SCROLL
@@ -162,8 +172,9 @@ const [conditionsOpen, setConditionsOpen] = useState(false);
     ) {
 
       fetch(
-        `${API_URL}/api/sessions/${user.id}`
-      )
+        `${API_URL}/api/sessions/${user.id}`, {
+  cache: "no-store"
+    })
 
         .then((res) => res.json())
 
@@ -198,43 +209,40 @@ const [conditionsOpen, setConditionsOpen] = useState(false);
 
 
   // ============================================================
-  // LOAD SPECIFIC CHAT HISTORY
-  // ============================================================
+// LOAD SPECIFIC CHAT HISTORY
+// ============================================================
 
-  const loadSession = (
-    sessionId: string
-  ) => {
+const loadSession = async (sessionId: string) => {
+  if (!user?.id) {
+    console.error("User is not signed in.");
+    return;
+  }
 
-    setCurrentSessionId(
-      sessionId
+  setCurrentSessionId(sessionId);
+
+  try {
+    const response = await fetch(
+      `${API_URL}/api/session/${encodeURIComponent(sessionId)}?user_id=${encodeURIComponent(user.id)}`,
+      {
+        cache: "no-store",
+      }
     );
-    fetch(
-      `${API_URL}/api/session/${sessionId}`
-    )
 
-      .then((res) => res.json())
-
-      .then((data) => {
-
-        if (data.history) {
-
-          setMessages(
-            data.history
-          );
-
-        }
-
-      })
-
-      .catch((err) =>
-        console.error(
-          "Failed to load chat history",
-          err
-        )
+    if (!response.ok) {
+      throw new Error(
+        `Failed to load chat history: ${response.status}`
       );
-  };
+    }
 
+    const data = await response.json();
 
+    setMessages(
+      Array.isArray(data.history) ? data.history : []
+    );
+  } catch (err) {
+    console.error("Failed to load chat history:", err);
+  }
+};
   // ============================================================
   // DELETE CHAT
   // ============================================================
