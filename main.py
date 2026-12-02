@@ -1538,8 +1538,8 @@ async def chat_endpoint(
         .strip()
     )
 
-    # ========================================================
-    # SAVE CHAT TO SUPABASE
+        # ========================================================
+    # SAVE CHAT AND PREDICTION DETAILS TO SUPABASE
     # ========================================================
 
     try:
@@ -1549,12 +1549,27 @@ async def chat_endpoint(
             user_message=latest_user_text,
             bot_response=reply_content,
             language=language,
+            prediction=(
+                predicted_disease if has_symptoms else None
+            ),
+            confidence=(
+                confidence_str if has_symptoms else None
+            ),
+            symptoms=(
+                extracted_symptoms if has_symptoms else []
+            ),
+            followup_question=followup_question,
+            explanation=(
+                top_contributions if has_symptoms else None
+            ),
+            guidance=(
+                guidance if has_symptoms else None
+            ),
         )
-        print("✅ Chat saved to Supabase")
+        print("✅ Chat and prediction details saved to Supabase")
 
     except Exception as e:
         print("❌ Supabase Chat Error:", e)
-
     # ========================================================
     # SAVE PREDICTION TO SUPABASE
     # ========================================================

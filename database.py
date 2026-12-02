@@ -33,7 +33,13 @@ def save_chat_turn(
     user_id,
     user_message,
     bot_response,
-    language
+    language,
+    prediction=None,
+    confidence=None,
+    symptoms=None,
+    followup_question=None,
+    explanation=None,
+    guidance=None,
 ):
     return (
         supabase.table("chat_history")
@@ -43,6 +49,12 @@ def save_chat_turn(
             "user_message": user_message,
             "bot_response": bot_response,
             "language": language,
+            "prediction": prediction,
+            "confidence": confidence,
+            "symptoms": symptoms or [],
+            "followup_question": followup_question,
+            "explanation": explanation,
+            "guidance": guidance,
         })
         .execute()
     )
